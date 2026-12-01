@@ -521,8 +521,9 @@ export function Review({
       });
     }
 
-    // Hiệu ứng âm thanh khi ôn tập theo mốc chuỗi đúng & khi mất chuỗi (đồng nhất cho mọi hình thức ôn tập)
-    const isCorrect = effectiveRating === 'good' || effectiveRating === 'easy';
+    // Hiệu ứng âm thanh phản hồi theo thao tác thực tế của người dùng (bấm Tích/Gạt phải = Đúng, bấm Quên/Gạt trái = Sai)
+    // Không dùng effectiveRating bị hạ ngầm do thời gian ngẫm nghĩ để tránh phát nhầm tiếng "không nhớ" khi người dùng vừa chọn Đã thuộc.
+    const isCorrect = rating === 'good' || rating === 'easy';
     if (isCorrect) {
       const newStreak = correctStreakRef.current + 1;
       correctStreakRef.current = newStreak;
