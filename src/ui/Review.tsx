@@ -75,6 +75,7 @@ interface ReviewProps {
   onOpenDrawer: () => void;
   onEditCard: (card: CardSummary) => void;
   onOpenForgottenTab?: () => void;
+  onInboxRemainingChange?: (remaining: number) => void;
   initialPracticeModes?: ExerciseType[];
   onPracticeModesChange?: (modes: ExerciseType[]) => void;
 }
@@ -87,6 +88,7 @@ export function Review({
   onOpenDrawer,
   onEditCard,
   onOpenForgottenTab,
+  onInboxRemainingChange,
   initialPracticeModes,
   onPracticeModesChange
 }: ReviewProps) {
@@ -243,6 +245,9 @@ export function Review({
           setCurrentIndex(validIdx);
           currentIndexRef.current = validIdx;
           setSessionId(saved.id);
+          if (reviewMode === 'due' && !deck) {
+            onInboxRemainingChange?.(Math.max(0, validQueue.length - validIdx));
+          }
           setLoading(false);
           return;
         }
@@ -294,6 +299,9 @@ export function Review({
       setSessionId(createdSession);
     } else {
       setSessionId(null);
+    }
+    if (reviewMode === 'due' && !deck) {
+      onInboxRemainingChange?.(shuffled.length);
     }
     setLoading(false);
   };
@@ -548,7 +556,30 @@ export function Review({
     const nextIdx = curIdx + 1;
     queueRef.current = nextQueue; setQueue(nextQueue);
     currentIndexRef.current = nextIdx; setCurrentIndex(nextIdx);
-    await StudySessionRepository.save({ id: sessionId || undefined, deckId: deck?.id, reviewMode, queue: nextQueue, currentIndex: nextIdx }).then(setSessionId);
+
+    if (reviewMode === 'due' && !deck) {
+      onInboxRemainingChange?.(Math.max(0, nextQueue.length - nextIdx));
+    }
+
+    if (nextIdx >= nextQueue.length) {
+      const savedId = await StudySessionRepository.save({
+        id: sessionId || undefined,
+        deckId: deck?.id,
+        reviewMode,
+        queue: nextQueue,
+        currentIndex: nextIdx
+      });
+      setSessionId(savedId);
+      await StudySessionRepository.complete(savedId);
+    } else {
+      await StudySessionRepository.save({
+        id: sessionId || undefined,
+        deckId: deck?.id,
+        reviewMode,
+        queue: nextQueue,
+        currentIndex: nextIdx
+      }).then(setSessionId);
+    }
   };
 
   // Button triggers with card flying animation — mượt mà, ease-in, 300ms
@@ -597,6 +628,9 @@ export function Review({
     const prevIdx = Math.max(0, currentIndexRef.current - 1);
     currentIndexRef.current = prevIdx;
     setCurrentIndex(prevIdx);
+    if (reviewMode === 'due' && !deck) {
+      onInboxRemainingChange?.(Math.max(0, queueRef.current.length - prevIdx));
+    }
     setRevealedSideIndex(0);
     cardStartTimeRef.current = Date.now();
     pan.setValue({ x: 0, y: 0 });

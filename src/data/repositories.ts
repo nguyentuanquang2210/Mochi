@@ -362,7 +362,7 @@ export const CardRepository = {
     const dueSql = `
       SELECT c.*, f.*, GROUP_CONCAT(t.name, '|') AS tag_names
       FROM cards c
-      JOIN fsrs_states f ON f.card_id = c.id
+      JOIN fsrs_states f ON f.card_id = c.id AND f.objective = c.objective
       LEFT JOIN card_tags ct ON ct.card_id = c.id
       LEFT JOIN tags t ON t.id = ct.tag_id
       WHERE ${filters.join(' AND ')} AND f.state != 'new' AND f.due_at <= ?
@@ -375,7 +375,7 @@ export const CardRepository = {
     const newSql = `
       SELECT c.*, f.*, GROUP_CONCAT(t.name, '|') AS tag_names
       FROM cards c
-      JOIN fsrs_states f ON f.card_id = c.id
+      JOIN fsrs_states f ON f.card_id = c.id AND f.objective = c.objective
       LEFT JOIN card_tags ct ON ct.card_id = c.id
       LEFT JOIN tags t ON t.id = ct.tag_id
       WHERE ${filters.join(' AND ')} AND (f.state IS NULL OR f.state = 'new')
@@ -688,6 +688,16 @@ export const CardRepository = {
     return dueCount + newCount;
   },
 
+  /** Tổng số từ còn lại cần ôn trong tab Hằng ngày (khớp 100% với hàng đợi của Review.tsx). */
+  async countInboxToday(): Promise<number> {
+    const active = await StudySessionRepository.loadActive(undefined, 'due');
+    if (active) {
+      return Math.max(0, active.queue.length - active.currentIndex);
+    }
+    const items = await this.getDueCards();
+    return items.length;
+  },
+
   /** FSRS reviews only; unlike countDue this never includes new-card admission. */
   async countReviewsDue(deckId?: string): Promise<number> {
     const db = await database();
@@ -836,11 +846,13 @@ export const CardRepository = {
 
     let finalState = next.state;
     if (isSameDayReview && rating === 'good') {
-      // Giữ nguyên khoảng cách ngày hẹn đã lên lịch trước đó, không nhân dồn thêm chu kỳ mới
+      // Giữ nguyên khoảng cách ngày hẹn (không nhân dồn chu kỳ trong cùng ngày),
+      // nhưng đảm bảo dueAt luôn nằm ở tương lai nếu thẻ vừa được ôn do đã đến hạn.
+      const minFutureDueAt = reviewedAt + Math.max(1, state.scheduledDays) * 86400000;
       finalState = {
         ...next.state,
         scheduledDays: state.scheduledDays,
-        dueAt: state.dueAt
+        dueAt: state.dueAt > reviewedAt + 60000 ? state.dueAt : minFutureDueAt
       };
     }
 

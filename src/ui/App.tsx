@@ -287,7 +287,7 @@ export default function App() {
       setDeckDueCount(0);
     }
 
-    const totalDue = await CardRepository.countReviewsDue();
+    const totalDue = await CardRepository.countInboxToday();
     setInboxDueCount(totalDue);
     setInboxNewCount(await CardRepository.countNew());
     setForgottenCount(await CardRepository.countForgottenCards());
@@ -403,6 +403,12 @@ export default function App() {
             setCurrentView(reviewMode === 'forgotten' ? 'forgotten' : 'deck');
           }}
           onOpenDrawer={openDrawer}
+          onInboxRemainingChange={(remaining) => {
+            setInboxDueCount(remaining);
+            if (remaining === 0) {
+              CardRepository.countForgottenCards().then(setForgottenCount).catch(() => {});
+            }
+          }}
           onOpenForgottenTab={() => {
             refreshData(reviewDeckId || activeDeckId || undefined);
             setCurrentView('forgotten');
