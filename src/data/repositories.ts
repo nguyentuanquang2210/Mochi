@@ -410,7 +410,8 @@ export const CardRepository = {
     if (!baseFilters && deckId) { filters.push('c.deck_id = ?'); args.push(deckId); }
     filters.push('c.review_reverse = 1');
     const rows = await db.getAllAsync<any>(`
-      SELECT c.*, f.state, f.due_at, f.stability, f.difficulty, f.elapsed_days, f.scheduled_days,
+      SELECT c.*, f.card_id AS f_card_id, f.objective AS f_objective,
+             f.state, f.due_at, f.stability, f.difficulty, f.elapsed_days, f.scheduled_days,
              f.reps, f.lapses, f.last_review_at, f.raw_json
       FROM cards c LEFT JOIN fsrs_states f
         ON f.card_id = c.id AND f.objective = 'meaning_vi_en'
@@ -420,8 +421,13 @@ export const CardRepository = {
     const result: StudyQueueItem[] = [];
     for (const row of rows) {
       let state: FsrsState;
-      if (row.raw_json) state = asState(row);
-      else {
+      if (row.raw_json) {
+        state = asState({
+          ...row,
+          card_id: row.f_card_id ?? row.id,
+          objective: row.f_objective ?? 'meaning_vi_en'
+        });
+      } else {
         state = await newFsrsState();
         state.cardId = row.id;
         state.objective = 'meaning_vi_en';
@@ -1180,6 +1186,9 @@ export const StudySessionRepository = {
   },
   async save(input: { id?: string; deckId?: string; reviewMode: string; queue: StudyQueueItem[]; currentIndex: number }): Promise<string> {
     const db = await database(); const now = Date.now(); const sessionId = input.id || id();
+    if (!input.id) {
+      await this.discardActive(input.deckId, input.reviewMode);
+    }
     await db.runAsync(
       `INSERT INTO study_sessions (id, deck_id, review_mode, queue_json, current_index, created_at, updated_at, completed_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
@@ -1195,6 +1204,7 @@ export const StudySessionRepository = {
     const now = Date.now();
     await db.runAsync('UPDATE study_sessions SET completed_at = ?, updated_at = ? WHERE id = ?', now, now, sessionId);
     if (!session) return;
+    await this.discardActive(session.deck_id || undefined, session.review_mode);
     if (session.review_mode === 'forgotten' || session.review_mode === 'cram') return;
     try {
       const queue = JSON.parse(session.queue_json) as StudyQueueItem[];
