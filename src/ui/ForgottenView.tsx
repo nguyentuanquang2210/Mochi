@@ -2,20 +2,20 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  FlatList,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View
 } from 'react-native';
-import { Feather, Ionicons, MaterialCommunityIcons } from './components/Icons';
+import { Feather, MaterialCommunityIcons } from './components/Icons';
 import { Header } from './components/Header';
-import { SpeakerButton } from './components/SpeakerButton';
+import { CardDetailBottomSheet } from './components/CardDetailBottomSheet';
 import { CardOptionsMenu } from './components/CardOptionsMenu';
 import type { CardSummary, Deck, ForgottenCardItem, ForgottenLevel } from '../domain/types';
 import { FORGOTTEN_GRADUATION_STREAK } from '../domain/forgottenCards';
 import { CardRepository } from '../data/repositories';
+import { TOEIC_MAP } from '../data/toeicWordlist';
 
 interface ForgottenViewProps {
   decks: Deck[];
@@ -26,10 +26,19 @@ interface ForgottenViewProps {
   onRefresh: () => void;
 }
 
-const LEVEL_META: Record<ForgottenLevel, { label: string; bg: string; color: string; border: string }> = {
-  critical: { label: 'Hay quên nhiều', bg: '#FEF2F2', color: '#DC2626', border: '#FECACA' },
-  moderate: { label: 'Dễ quên', bg: '#FFFBEB', color: '#D97706', border: '#FDE68A' },
-  mild: { label: 'Cần củng cố', bg: '#F3F4F6', color: '#4B5563', border: '#E5E7EB' }
+const LEVEL_COLORS: Record<ForgottenLevel, { color: string; label: string }> = {
+  critical: { color: '#DC2626', label: 'QUÊN NHIỀU' },
+  moderate: { color: '#D97706', label: 'DỄ QUÊN' },
+  mild: { color: '#64748B', label: 'CẦN NHẮC' }
+};
+
+const getCardIpa = (card: CardSummary): string | null => {
+  if (card.ipaUs) return card.ipaUs;
+  if (card.ipaUk) return card.ipaUk;
+  const clean = (card.front || '').trim().toLowerCase();
+  const toeic = TOEIC_MAP.get(clean);
+  if (toeic) return toeic.ipaUs || toeic.ipaUk || null;
+  return null;
 };
 
 export function ForgottenView({
@@ -44,6 +53,7 @@ export function ForgottenView({
   const [loading, setLoading] = useState(true);
   const [levelFilter, setLevelFilter] = useState<'all' | ForgottenLevel>('all');
   const [deckFilter, setDeckFilter] = useState<string | null>(null);
+  const [selectedCardForPreview, setSelectedCardForPreview] = useState<CardSummary | null>(null);
   const [selectedCardForOptions, setSelectedCardForOptions] = useState<CardSummary | null>(null);
 
   const loadForgotten = useCallback(async () => {
@@ -61,12 +71,6 @@ export function ForgottenView({
   useEffect(() => {
     void loadForgotten();
   }, [loadForgotten, refreshKey]);
-
-  const deckMap = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const d of decks) map.set(d.id, d.name);
-    return map;
-  }, [decks]);
 
   const criticalCount = useMemo(() => items.filter(i => i.stats.level === 'critical').length, [items]);
   const moderateCount = useMemo(() => items.filter(i => i.stats.level === 'moderate').length, [items]);
@@ -103,126 +107,75 @@ export function ForgottenView({
     );
   };
 
-  const renderHeaderSection = () => (
-    <View style={styles.topSection}>
-      {/* Optional practice notice */}
-      <View style={styles.optionalBanner}>
-        <Feather name="info" size={15} color="#92400E" style={{ marginTop: 1 }} />
-        <Text style={styles.optionalBannerText}>
-          Tab ôn tập <Text style={{ fontWeight: '700' }}>không bắt buộc</Text> — bạn có thể luyện lại sau khi xong bài hằng ngày mà không làm thay đổi lịch Spaced Repetition.
-        </Text>
-      </View>
+  const handleMoveCardToDeck = async (targetDeckId: string) => {
+    const targetCard = selectedCardForPreview || selectedCardForOptions;
+    if (!targetCard) return;
+    await CardRepository.moveToDeck(targetCard.id, targetDeckId);
+    setSelectedCardForPreview(null);
+    setSelectedCardForOptions(null);
+    onRefresh();
+    void loadForgotten();
+  };
 
-      {items.length > 0 && (
-        <View style={styles.summaryCard}>
-          <View style={styles.summaryTopRow}>
-            <View>
-              <Text style={styles.summaryCount}>{items.length} từ cần củng cố</Text>
-              <Text style={styles.summarySubtext}>
-                Tự động rời danh sách khi nhớ đúng {FORGOTTEN_GRADUATION_STREAK} lần liên tiếp ở Inbox
-              </Text>
-            </View>
-          </View>
+  const previewCardDeck = useMemo(() => {
+    if (!selectedCardForPreview) return decks[0] || { id: 'default', name: 'Chung', description: null, createdAt: 0 };
+    return (
+      decks.find(d => d.id === selectedCardForPreview.deckId) ||
+      decks[0] || { id: selectedCardForPreview.deckId, name: 'Chung', description: null, createdAt: 0 }
+    );
+  }, [selectedCardForPreview, decks]);
 
-          <View style={styles.statsRow}>
-            <View style={[styles.statPill, { backgroundColor: '#FEF2F2' }]}>
-              <Text style={[styles.statPillValue, { color: '#DC2626' }]}>{criticalCount}</Text>
-              <Text style={[styles.statPillLabel, { color: '#991B1B' }]}>Quên nhiều</Text>
-            </View>
-            <View style={[styles.statPill, { backgroundColor: '#FFFBEB' }]}>
-              <Text style={[styles.statPillValue, { color: '#D97706' }]}>{moderateCount}</Text>
-              <Text style={[styles.statPillLabel, { color: '#92400E' }]}>Dễ quên</Text>
-            </View>
-            <View style={[styles.statPill, { backgroundColor: '#F3F4F6' }]}>
-              <Text style={[styles.statPillValue, { color: '#374151' }]}>{mildCount}</Text>
-              <Text style={[styles.statPillLabel, { color: '#4B5563' }]}>Cần nhắc</Text>
-            </View>
-          </View>
+  const renderGridCardItem = (item: ForgottenCardItem) => {
+    const { card, stats } = item;
+    const ipa = getCardIpa(card);
+    const levelMeta = LEVEL_COLORS[stats.level];
 
-          <View style={styles.ctaGroup}>
+    return (
+      <TouchableOpacity
+        key={card.id}
+        style={styles.cardTile}
+        activeOpacity={0.8}
+        onPress={() => setSelectedCardForPreview(card)}
+        onLongPress={() => setSelectedCardForOptions(card)}
+      >
+        <View style={styles.cardTileTop}>
+          <View style={styles.cardTitleHeader}>
+            <Text numberOfLines={1} style={styles.cardTitleText}>
+              {card.front}
+            </Text>
             <TouchableOpacity
-              style={styles.primaryBtn}
-              activeOpacity={0.85}
-              onPress={() =>
-                onStartReview({
-                  levelFilter: levelFilter === 'critical' ? 'critical' : 'all',
-                  deckId: deckFilter || undefined
-                })
-              }
+              onPress={(e) => {
+                e.stopPropagation?.();
+                handleDismissCard(item);
+              }}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
-              <Feather name="play" size={16} color="#FFFFFF" style={{ marginRight: 8 }} />
-              <Text style={styles.primaryBtnText}>
-                {deckFilter || levelFilter === 'critical'
-                  ? `Ôn nhóm đang lọc (${filteredItems.length} từ)`
-                  : `Ôn lại tất cả (${items.length} từ)`}
-              </Text>
+              <Feather name="check-circle" size={14} color="#9CA3AF" />
             </TouchableOpacity>
+          </View>
+          {ipa ? (
+            <Text numberOfLines={1} style={styles.cardIpaText}>
+              {ipa}
+            </Text>
+          ) : null}
+        </View>
 
-            {criticalCount > 0 && criticalCount < items.length && levelFilter !== 'critical' && !deckFilter && (
-              <TouchableOpacity
-                style={styles.secondaryBtn}
-                activeOpacity={0.75}
-                onPress={() => onStartReview({ levelFilter: 'critical' })}
-              >
-                <MaterialCommunityIcons name="fire" size={16} color="#DC2626" style={{ marginRight: 6 }} />
-                <Text style={styles.secondaryBtnText}>Ưu tiên ôn nhóm quên nhiều ({criticalCount} từ)</Text>
-              </TouchableOpacity>
-            )}
+        <View style={styles.dashedDivider} />
+
+        <View style={styles.cardTileBottom}>
+          <Text style={styles.hiddenSideText}>
+            + {card.hiddenSidesCount || 1} MẶT ẨN
+          </Text>
+          <View style={styles.statusRow}>
+            <MaterialCommunityIcons name="brain" size={11} color={levelMeta.color} style={{ marginRight: 4 }} />
+            <Text numberOfLines={1} style={[styles.statusBadgeText, { color: levelMeta.color }]}>
+              {stats.againCount > 0 ? `QUÊN ${stats.againCount} LẦN` : levelMeta.label} · {stats.recentGoodStreak}/{FORGOTTEN_GRADUATION_STREAK}
+            </Text>
           </View>
         </View>
-      )}
-
-      {/* Filter Chips */}
-      {items.length > 0 && (
-        <View style={styles.filtersContainer}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsScroll}>
-            {(
-              [
-                { id: 'all', label: `Tất cả (${items.length})` },
-                { id: 'critical', label: `Quên nhiều (${criticalCount})` },
-                { id: 'moderate', label: `Dễ quên (${moderateCount})` },
-                { id: 'mild', label: `Cần củng cố (${mildCount})` }
-              ] as { id: 'all' | ForgottenLevel; label: string }[]
-            ).map(chip => {
-              const active = levelFilter === chip.id;
-              return (
-                <TouchableOpacity
-                  key={chip.id}
-                  style={[styles.chip, active && styles.chipActive]}
-                  onPress={() => setLevelFilter(chip.id)}
-                >
-                  <Text style={[styles.chipText, active && styles.chipTextActive]}>{chip.label}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-
-          {availableDecks.length > 1 && (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.chipsScroll, { marginTop: 6 }]}>
-              <TouchableOpacity
-                style={[styles.deckChip, !deckFilter && styles.deckChipActive]}
-                onPress={() => setDeckFilter(null)}
-              >
-                <Text style={[styles.deckChipText, !deckFilter && styles.deckChipTextActive]}>Mọi bộ thẻ</Text>
-              </TouchableOpacity>
-              {availableDecks.map(d => {
-                const active = deckFilter === d.id;
-                return (
-                  <TouchableOpacity
-                    key={d.id}
-                    style={[styles.deckChip, active && styles.deckChipActive]}
-                    onPress={() => setDeckFilter(active ? null : d.id)}
-                  >
-                    <Text style={[styles.deckChipText, active && styles.deckChipTextActive]}>{d.name}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          )}
-        </View>
-      )}
-    </View>
-  );
+      </TouchableOpacity>
+    );
+  };
 
   return (
     <View style={styles.container}>
@@ -245,72 +198,93 @@ export function ForgottenView({
           <Text style={styles.loadingText}>Đang phân tích lịch sử trí nhớ…</Text>
         </View>
       ) : (
-        <FlatList
-          data={filteredItems}
-          keyExtractor={item => item.card.id}
-          ListHeaderComponent={renderHeaderSection}
-          contentContainerStyle={styles.listContent}
-          renderItem={({ item }) => {
-            const meta = LEVEL_META[item.stats.level];
-            const deckName = deckMap.get(item.card.deckId) || 'Chung';
-            const ipa = item.card.ipaUs || item.card.ipaUk;
-
-            return (
+        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+          {/* Action Banner matching DeckView dark banner */}
+          {items.length > 0 && (
+            <View style={styles.bannerWrapper}>
               <TouchableOpacity
-                style={styles.cardItem}
-                activeOpacity={0.75}
-                onPress={() => onEditCard(item.card)}
-                onLongPress={() => setSelectedCardForOptions(item.card)}
+                style={styles.darkReviewBanner}
+                activeOpacity={0.85}
+                onPress={() =>
+                  onStartReview({
+                    levelFilter: levelFilter === 'critical' ? 'critical' : 'all',
+                    deckId: deckFilter || undefined
+                  })
+                }
               >
-                <View style={styles.cardTopRow}>
-                  <View style={styles.wordBlock}>
-                    <View style={styles.wordTitleRow}>
-                      <Text numberOfLines={2} style={styles.cardFront}>{item.card.front}</Text>
-                      <SpeakerButton text={item.card.front} size={17} style={{ marginLeft: 4 }} />
-                    </View>
-                    {ipa ? <Text style={styles.ipaText}>{ipa}</Text> : null}
-                  </View>
-
-                  <View style={[styles.levelBadge, { backgroundColor: meta.bg, borderColor: meta.border }]}>
-                    <Text style={[styles.levelBadgeText, { color: meta.color }]}>{meta.label}</Text>
-                  </View>
-                </View>
-
-                {item.card.back ? (
-                  <Text numberOfLines={2} style={styles.cardBack}>{item.card.back}</Text>
-                ) : null}
-
-                <View style={styles.cardBottomRow}>
-                  <View style={styles.metricsRow}>
-                    <View style={styles.deckTag}>
-                      <Ionicons name="folder-sharp" size={11} color="#64748B" style={{ marginRight: 4 }} />
-                      <Text style={styles.deckTagText}>{deckName}</Text>
-                    </View>
-
-                    {item.stats.againCount > 0 && (
-                      <Text style={styles.metricText}>Quên {item.stats.againCount} lần</Text>
-                    )}
-                    {item.stats.hardCount > 0 && item.stats.againCount === 0 && (
-                      <Text style={styles.metricText}>Chật vật {item.stats.hardCount} lần</Text>
-                    )}
-                    <Text style={styles.metricStreak}>
-                      • Nhớ {item.stats.recentGoodStreak}/{FORGOTTEN_GRADUATION_STREAK}
-                    </Text>
-                  </View>
-
-                  <TouchableOpacity
-                    style={styles.dismissBtn}
-                    onPress={() => handleDismissCard(item)}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  >
-                    <Feather name="check-circle" size={13} color="#16A34A" style={{ marginRight: 4 }} />
-                    <Text style={styles.dismissBtnText}>Đã vững</Text>
-                  </TouchableOpacity>
+                <MaterialCommunityIcons name="brain" size={19} color="#FCD34D" style={{ marginRight: 8 }} />
+                <Text style={styles.reviewBannerText}>
+                  {deckFilter || levelFilter === 'critical'
+                    ? 'Ôn nhóm đang lọc (Không bắt buộc)'
+                    : 'Ôn tập từ hay quên (Không bắt buộc)'}
+                </Text>
+                <View style={styles.reviewDarkBadge}>
+                  <Text style={styles.reviewDarkBadgeText}>{filteredItems.length}</Text>
                 </View>
               </TouchableOpacity>
-            );
-          }}
-          ListEmptyComponent={
+
+              <Text style={styles.optionalNoteText}>
+                Ôn tự do để củng cố trí nhớ, không làm thay đổi lịch Spaced Repetition · Nhớ đúng {FORGOTTEN_GRADUATION_STREAK} lần ở Hằng ngày sẽ tự động rời danh sách.
+              </Text>
+            </View>
+          )}
+
+          {/* Filter Chips */}
+          {items.length > 0 && (
+            <View style={styles.filtersContainer}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsScroll}>
+                {(
+                  [
+                    { id: 'all', label: `Tất cả (${items.length})` },
+                    { id: 'critical', label: `Quên nhiều (${criticalCount})` },
+                    { id: 'moderate', label: `Dễ quên (${moderateCount})` },
+                    { id: 'mild', label: `Cần nhắc (${mildCount})` }
+                  ] as { id: 'all' | ForgottenLevel; label: string }[]
+                ).map(chip => {
+                  const active = levelFilter === chip.id;
+                  return (
+                    <TouchableOpacity
+                      key={chip.id}
+                      style={[styles.chip, active && styles.chipActive]}
+                      onPress={() => setLevelFilter(chip.id)}
+                    >
+                      <Text style={[styles.chipText, active && styles.chipTextActive]}>{chip.label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+
+              {availableDecks.length > 1 && (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.chipsScroll, { marginTop: 6 }]}>
+                  <TouchableOpacity
+                    style={[styles.deckChip, !deckFilter && styles.deckChipActive]}
+                    onPress={() => setDeckFilter(null)}
+                  >
+                    <Text style={[styles.deckChipText, !deckFilter && styles.deckChipTextActive]}>Mọi bộ thẻ</Text>
+                  </TouchableOpacity>
+                  {availableDecks.map(d => {
+                    const active = deckFilter === d.id;
+                    return (
+                      <TouchableOpacity
+                        key={d.id}
+                        style={[styles.deckChip, active && styles.deckChipActive]}
+                        onPress={() => setDeckFilter(active ? null : d.id)}
+                      >
+                        <Text style={[styles.deckChipText, active && styles.deckChipTextActive]}>{d.name}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              )}
+            </View>
+          )}
+
+          {/* 2-Column Grid matching DeckView */}
+          {filteredItems.length > 0 ? (
+            <View style={styles.gridContainer}>
+              {filteredItems.map(renderGridCardItem)}
+            </View>
+          ) : (
             <View style={styles.emptyBox}>
               <View style={styles.emptyIconCircle}>
                 <MaterialCommunityIcons name="brain" size={34} color="#16A34A" />
@@ -324,9 +298,33 @@ export function ForgottenView({
                   : 'Thử chọn bộ lọc "Tất cả" để xem toàn bộ danh sách từ hay quên của bạn.'}
               </Text>
             </View>
-          }
-        />
+          )}
+        </ScrollView>
       )}
+
+      {/* Card Detail Preview Bottom Sheet (giống hệt khi ấn vào 1 thẻ trong bộ thẻ) */}
+      <CardDetailBottomSheet
+        visible={Boolean(selectedCardForPreview)}
+        card={selectedCardForPreview}
+        deck={previewCardDeck}
+        allDecks={decks}
+        onClose={() => setSelectedCardForPreview(null)}
+        onEdit={() => {
+          if (selectedCardForPreview) {
+            const card = selectedCardForPreview;
+            setSelectedCardForPreview(null);
+            onEditCard(card);
+          }
+        }}
+        onMore={() => {
+          if (selectedCardForPreview) {
+            const card = selectedCardForPreview;
+            setSelectedCardForPreview(null);
+            setSelectedCardForOptions(card);
+          }
+        }}
+        onMoveToDeck={handleMoveCardToDeck}
+      />
 
       <CardOptionsMenu
         visible={Boolean(selectedCardForOptions)}
@@ -394,126 +392,68 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#64748B'
   },
-  listContent: {
-    paddingBottom: 28
-  },
-  topSection: {
+  scrollContent: {
     paddingHorizontal: 16,
     paddingTop: 12,
-    paddingBottom: 8
+    paddingBottom: 32
   },
-  optionalBanner: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-    backgroundColor: '#FFFBEB',
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+  bannerWrapper: {
     marginBottom: 12
   },
-  optionalBannerText: {
-    flex: 1,
-    fontSize: 12.5,
-    color: '#78350F',
-    lineHeight: 18
-  },
-  summaryCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-    padding: 16,
-    marginBottom: 12
-  },
-  summaryTopRow: {
+  darkReviewBanner: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 12
-  },
-  summaryCount: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#111827'
-  },
-  summarySubtext: {
-    fontSize: 12,
-    color: '#6B7280',
-    marginTop: 3
-  },
-  statsRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 14
-  },
-  statPill: {
-    flex: 1,
+    justifyContent: 'center',
+    backgroundColor: '#353535',
     borderRadius: 10,
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    alignItems: 'center'
+    height: 44,
+    paddingHorizontal: 14,
+    shadowColor: '#000',
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    elevation: 2
   },
-  statPillValue: {
-    fontSize: 16,
+  reviewBannerText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '600',
+    flex: 1
+  },
+  reviewDarkBadge: {
+    backgroundColor: '#1E1E1E',
+    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 2
+  },
+  reviewDarkBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 12,
     fontWeight: '700'
   },
-  statPillLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    marginTop: 2
-  },
-  ctaGroup: {
-    gap: 8
-  },
-  primaryBtn: {
-    backgroundColor: '#262626',
-    borderRadius: 11,
-    paddingVertical: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  primaryBtnText: {
-    color: '#FFFFFF',
-    fontSize: 14.5,
-    fontWeight: '600'
-  },
-  secondaryBtn: {
-    backgroundColor: '#FEF2F2',
-    borderWidth: 1,
-    borderColor: '#FECACA',
-    borderRadius: 11,
-    paddingVertical: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  secondaryBtnText: {
-    color: '#DC2626',
-    fontSize: 13.5,
-    fontWeight: '600'
+  optionalNoteText: {
+    fontSize: 11.5,
+    color: '#6B7280',
+    marginTop: 6,
+    lineHeight: 16
   },
   filtersContainer: {
-    marginBottom: 4
+    marginBottom: 12
   },
   chipsScroll: {
     gap: 6,
     paddingVertical: 2
   },
   chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 15,
     backgroundColor: '#EFEFEF'
   },
   chipActive: {
     backgroundColor: '#262626'
   },
   chipText: {
-    fontSize: 12.5,
+    fontSize: 12,
     color: '#555555',
     fontWeight: '500'
   },
@@ -542,114 +482,76 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontWeight: '600'
   },
-  cardItem: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#E8E8E8',
-    padding: 14,
-    marginHorizontal: 16,
-    marginBottom: 10
-  },
-  cardTopRow: {
+  gridContainer: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    gap: 8,
-    marginBottom: 4
+    flexWrap: 'wrap',
+    justifyContent: 'space-between'
   },
-  wordBlock: {
+  cardTile: {
+    width: '48.5%',
+    height: 130,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E6E6E6',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 12,
+    justifyContent: 'space-between',
+    shadowColor: '#000',
+    shadowOpacity: 0.02,
+    shadowRadius: 3,
+    elevation: 1
+  },
+  cardTileTop: {
+    flex: 1,
+    position: 'relative'
+  },
+  cardTitleHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6
+  },
+  cardTitleText: {
+    fontSize: 16,
+    fontWeight: '500',
+    color: '#222222',
+    lineHeight: 21,
     flex: 1
   },
-  wordTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center'
-  },
-  cardFront: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#111827',
-    flexShrink: 1
-  },
-  ipaText: {
-    fontSize: 12.5,
+  cardIpaText: {
+    fontSize: 11.5,
     color: '#6B7280',
     marginTop: 2
   },
-  levelBadge: {
-    borderRadius: 8,
-    borderWidth: 1,
-    paddingHorizontal: 8,
-    paddingVertical: 3
+  dashedDivider: {
+    height: 1,
+    borderBottomWidth: 1,
+    borderBottomColor: '#EEEEEE',
+    borderStyle: 'dashed',
+    marginVertical: 6
   },
-  levelBadgeText: {
-    fontSize: 11,
-    fontWeight: '600'
+  cardTileBottom: {},
+  hiddenSideText: {
+    fontSize: 9.5,
+    fontWeight: '700',
+    color: '#9E9E9E',
+    letterSpacing: 0.5,
+    marginBottom: 4
   },
-  cardBack: {
-    fontSize: 14,
-    color: '#4B5563',
-    lineHeight: 20,
-    marginTop: 4,
-    marginBottom: 10
-  },
-  cardBottomRow: {
+  statusRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#F1F5F9',
-    paddingTop: 8
+    alignItems: 'center'
   },
-  metricsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 8,
-    flex: 1
-  },
-  deckTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#F1F5F9',
-    borderRadius: 6,
-    paddingHorizontal: 7,
-    paddingVertical: 2
-  },
-  deckTagText: {
-    fontSize: 11,
-    color: '#475569',
-    fontWeight: '500'
-  },
-  metricText: {
-    fontSize: 11.5,
-    color: '#B45309',
-    fontWeight: '600'
-  },
-  metricStreak: {
-    fontSize: 11.5,
-    color: '#64748B',
-    fontWeight: '500'
-  },
-  dismissBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#F0FDF4',
-    borderWidth: 1,
-    borderColor: '#BBF7D0',
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    marginLeft: 8
-  },
-  dismissBtnText: {
-    fontSize: 11.5,
-    color: '#15803D',
-    fontWeight: '600'
+  statusBadgeText: {
+    fontSize: 10,
+    fontWeight: '600',
+    letterSpacing: 0.3,
+    flexShrink: 1
   },
   emptyBox: {
     alignItems: 'center',
-    paddingHorizontal: 32,
+    paddingHorizontal: 24,
     paddingTop: 48
   },
   emptyIconCircle: {
