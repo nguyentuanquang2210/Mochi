@@ -176,11 +176,11 @@ export function Drawer({
                 onClose();
               }}
             >
-              <MaterialCommunityIcons name="brain" size={18} color="#B45309" style={styles.menuIcon} />
+              <MaterialCommunityIcons name="brain" size={18} color="#555555" style={styles.menuIcon} />
               <Text style={styles.menuText}>Từ hay quên</Text>
               {forgottenCount > 0 && (
-                <View style={[styles.countBadge, { backgroundColor: '#FEF3C7' }]}>
-                  <Text style={[styles.countBadgeText, { color: '#B45309' }]}>{forgottenCount}</Text>
+                <View style={styles.countBadge}>
+                  <Text style={styles.countBadgeText}>{forgottenCount}</Text>
                 </View>
               )}
             </TouchableOpacity>

@@ -79,7 +79,7 @@ export function BottomNav({ currentTab, inboxDueCount, forgottenCount = 0, onSel
           <MaterialCommunityIcons
             name="brain"
             size={21}
-            color={currentTab === 'forgotten' ? '#B45309' : '#888888'}
+            color={currentTab === 'forgotten' ? '#111111' : '#888888'}
           />
           {forgottenCount > 0 && (
             <View style={[styles.badge, styles.forgottenBadge]}>
@@ -87,12 +87,7 @@ export function BottomNav({ currentTab, inboxDueCount, forgottenCount = 0, onSel
             </View>
           )}
         </View>
-        <Text
-          style={[
-            styles.tabLabel,
-            currentTab === 'forgotten' && { color: '#B45309', fontWeight: '700' }
-          ]}
-        >
+        <Text style={[styles.tabLabel, currentTab === 'forgotten' && styles.tabLabelActive]}>
           Hay quên
         </Text>
       </TouchableOpacity>
