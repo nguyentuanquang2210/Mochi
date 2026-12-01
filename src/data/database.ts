@@ -124,6 +124,9 @@ async function safeMigrate(connection: SQLite.SQLiteDatabase) {
   if (!cols.has('thumbnail_url')) {
     await connection.execAsync('ALTER TABLE cards ADD COLUMN thumbnail_url TEXT;');
   }
+  if (!cols.has('forgotten_dismissed_at')) {
+    await connection.execAsync('ALTER TABLE cards ADD COLUMN forgotten_dismissed_at INTEGER;');
+  }
   await connection.execAsync(`
     CREATE TABLE IF NOT EXISTS dictionary_cache (
       word TEXT PRIMARY KEY COLLATE NOCASE,

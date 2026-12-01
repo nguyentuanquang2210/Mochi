@@ -69,10 +69,12 @@ function shuffleCards<T>(array: T[]): T[] {
 
 interface ReviewProps {
   deck: Deck | null;
-  reviewMode?: 'due' | 'new' | 'cram';
+  reviewMode?: 'due' | 'new' | 'cram' | 'forgotten';
+  forgottenFilter?: { levelFilter?: 'all' | 'critical'; deckId?: string };
   onDone: () => void;
   onOpenDrawer: () => void;
   onEditCard: (card: CardSummary) => void;
+  onOpenForgottenTab?: () => void;
   initialPracticeModes?: ExerciseType[];
   onPracticeModesChange?: (modes: ExerciseType[]) => void;
 }
@@ -80,9 +82,11 @@ interface ReviewProps {
 export function Review({
   deck,
   reviewMode = 'due',
+  forgottenFilter,
   onDone,
   onOpenDrawer,
   onEditCard,
+  onOpenForgottenTab,
   initialPracticeModes,
   onPracticeModesChange
 }: ReviewProps) {
@@ -100,6 +104,7 @@ export function Review({
   const [showModeModal, setShowModeModal] = useState(false);
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [liveForgottenCount, setLiveForgottenCount] = useState(0);
   // Theo dõi số lần lật xem mặt ẩn của thẻ hiện tại chuẩn Mochi
   const [currentRevealCount, setCurrentRevealCount] = useState(0);
   const currentRevealCountRef = useRef(0);
@@ -216,30 +221,45 @@ export function Review({
     if (!loading && queue.length > 0 && currentIndex >= queue.length) {
       StudySessionRepository.complete(sessionId).catch(() => {});
     }
-  }, [loading, queue.length, currentIndex, sessionId]);
+    if (!loading && (queue.length === 0 || currentIndex >= queue.length) && reviewMode !== 'forgotten') {
+      CardRepository.countForgottenCards().then(setLiveForgottenCount).catch(() => {});
+    }
+  }, [loading, queue.length, currentIndex, sessionId, reviewMode]);
 
   const loadDueCards = async () => {
     setLoading(true);
-    const saved = await StudySessionRepository.loadActive(deck?.id, reviewMode);
-    if (saved) {
-      // BẢO VỆ TUYỆT ĐỐI: Nếu đang ôn theo 1 bộ thẻ cụ thể, loại bỏ bất kỳ thẻ nào không thuộc bộ đó
-      let validQueue = saved.queue;
-      if (deck?.id) {
-        validQueue = saved.queue.filter(item => item.card.deckId === deck.id);
-      }
-      if (validQueue.length > 0) {
-        setQueue(validQueue);
-        queueRef.current = validQueue;
-        const validIdx = Math.min(saved.currentIndex, validQueue.length - 1);
-        setCurrentIndex(validIdx);
-        currentIndexRef.current = validIdx;
-        setSessionId(saved.id);
-        setLoading(false);
-        return;
+    if (reviewMode !== 'forgotten') {
+      const saved = await StudySessionRepository.loadActive(deck?.id, reviewMode);
+      if (saved) {
+        // BẢO VỆ TUYỆT ĐỐI: Nếu đang ôn theo 1 bộ thẻ cụ thể, loại bỏ bất kỳ thẻ nào không thuộc bộ đó
+        let validQueue = saved.queue;
+        if (deck?.id) {
+          validQueue = saved.queue.filter(item => item.card.deckId === deck.id);
+        }
+        if (validQueue.length > 0) {
+          setQueue(validQueue);
+          queueRef.current = validQueue;
+          const validIdx = Math.min(saved.currentIndex, validQueue.length - 1);
+          setCurrentIndex(validIdx);
+          currentIndexRef.current = validIdx;
+          setSessionId(saved.id);
+          setLoading(false);
+          return;
+        }
       }
     }
     let cards: StudyQueueItem[] = [];
-    if (reviewMode === 'new') {
+    if (reviewMode === 'forgotten') {
+      const forgottenItems = await CardRepository.getForgottenCards({
+        deckId: forgottenFilter?.deckId,
+        minLevel: forgottenFilter?.levelFilter === 'critical' ? 'critical' : undefined
+      });
+      cards = forgottenItems.map(item => ({
+        card: item.card,
+        state: item.state,
+        direction: 'meaning_en_vi' as const
+      }));
+    } else if (reviewMode === 'new') {
       cards = (await CardRepository.getNewCards(deck?.id)).map(item => ({ ...item, direction: 'meaning_en_vi' as const }));
     } else if (reviewMode === 'cram') {
       cards = (await CardRepository.getCramCards(deck ? deck.id : undefined)).map(item => ({ ...item, direction: 'meaning_en_vi' as const }));
@@ -451,18 +471,18 @@ export function Review({
     const isHesitant = responseSeconds > hesitationThreshold;
     const isLapse = responseSeconds > lapseThreshold;
 
-    // Khi ôn tập trong 1 tệp thẻ cụ thể (Boolean(deck)) hoặc ở chế độ cram:
+    // Khi ôn tập trong 1 tệp thẻ cụ thể (Boolean(deck)), ở chế độ cram hoặc tab Từ hay quên (forgotten):
     // TUYỆT ĐỐI KHÔNG ghi nhận lượt ôn FSRS, không tăng reps, không thay đổi due date.
-    // Vì đây là người dùng tự bấm ôn tập tự do theo tệp thẻ.
-    // CHỈ CÓ phiên ôn tập hằng ngày tại Inbox (!deck && reviewMode !== 'cram') mới ghi nhận FSRS.
-    const isFreeDeckPractice = Boolean(deck) || reviewMode === 'cram';
+    // CHỈ CÓ phiên ôn tập hằng ngày tại Inbox (!deck && reviewMode !== 'cram' && reviewMode !== 'forgotten') mới ghi nhận FSRS.
+    const isFreeDeckPractice = Boolean(deck) || reviewMode === 'cram' || reviewMode === 'forgotten';
+    const shouldDrillWeakInSession = !isFreeDeckPractice || reviewMode === 'forgotten';
     const reveals = currentRevealCountRef.current;
     let updatedItem = item;
 
-    // Trong phiên ôn tập hằng ngày Inbox (chuẩn Mochi Spaced Repetition):
-    // Căn cứ vào số lần người dùng phải lật xem lại mặt ẩn HOẶC thời gian ngẫm nghĩ để điều chỉnh mức độ nhớ:
+    // Trong phiên ôn tập hằng ngày Inbox HOẶC khi luyện tập tab Từ hay quên:
+    // Căn cứ vào số lần lật xem lại mặt ẩn hoặc thời gian ngẫm nghĩ để xác định có cần lặp lại trong phiên không
     let effectiveRating: Rating = rating;
-    if (!isFreeDeckPractice) {
+    if (shouldDrillWeakInSession) {
       if (rating === 'good' || rating === 'easy') {
         if (reveals >= 3 || isLapse) {
           // Lật xem mặt ẩn >= 3 lần HOẶC nghĩ quá lâu (> 12s flashcard / > 20s bài tập) -> tính là 'again'
@@ -487,9 +507,9 @@ export function Review({
 
     // Vòng lặp học tập trong phiên (Intra-session learning loop chuẩn Mochi):
     // 1. Nếu trả lời sai ('again' hoặc bị giáng xuống 'again' do lật xem >= 3 lần hoặc thời gian quá lâu):
-    // 2. HOẶC bấm 'good' nhưng trong phiên Inbox người dùng vẫn phải lật xem mặt ẩn (reveals >= 1) HOẶC mất nhiều thời gian do dự (isHesitant):
+    // 2. HOẶC trong phiên Inbox / Từ hay quên vẫn phải lật xem mặt ẩn (reveals >= 1) HOẶC mất nhiều thời gian do dự (isHesitant):
     // -> BẮT BUỘC chèn lại thẻ sau 3 thẻ nữa để người học tự kiểm tra lại trí nhớ mà không xem mặt ẩn với phản xạ nhanh hơn!
-    const needsRepeat = effectiveRating === 'again' || (!isFreeDeckPractice && (reveals >= 1 || isHesitant));
+    const needsRepeat = effectiveRating === 'again' || (shouldDrillWeakInSession && (reveals >= 1 || isHesitant));
     let nextQueue = [...curQueue];
     if (needsRepeat) {
       const insertAt = Math.min(nextQueue.length, curIdx + 1 + 3);
@@ -777,23 +797,40 @@ export function Review({
         <View style={styles.centerContainer}>
           <Ionicons name="checkmark-circle-outline" size={60} color="#2ECC71" style={{ marginBottom: 16 }} />
           <Text style={styles.doneTitle}>
-            {queue.length === 0 ? 'Hôm nay không còn thẻ đến hạn!' : 'Đã hoàn thành ôn tập!'}
+            {reviewMode === 'forgotten'
+              ? (queue.length === 0 ? 'Chưa có từ hay quên nào!' : 'Đã ôn xong từ hay quên!')
+              : (queue.length === 0 ? 'Hôm nay không còn thẻ đến hạn!' : 'Đã hoàn thành ôn tập!')}
           </Text>
           <Text style={styles.doneSubtitle}>
-            {deck
-              ? `Bạn đã hoàn thành luyện tập các từ trong bộ "${deck.name}". Lịch ôn tập Spaced Repetition của các thẻ này vẫn được giữ nguyên cho buổi ôn hằng ngày.`
-              : queue.length === 0
-                ? 'Tất cả các thẻ trong hàng đợi đã được ghi nhận. Thuật toán Spaced Repetition sẽ nhắc bạn ôn lại khi đến thời điểm tối ưu của não bộ.'
-                : 'Bạn đã ôn tập xong toàn bộ thẻ cần học hôm nay. Lịch ôn tiếp theo đã được cập nhật chuẩn xác.'}
+            {reviewMode === 'forgotten'
+              ? 'Bạn đã hoàn thành lượt ôn tập củng cố các từ hay quên. Lịch Spaced Repetition hằng ngày vẫn được giữ nguyên.'
+              : deck
+                ? `Bạn đã hoàn thành luyện tập các từ trong bộ "${deck.name}". Lịch ôn tập Spaced Repetition của các thẻ này vẫn được giữ nguyên cho buổi ôn hằng ngày.`
+                : queue.length === 0
+                  ? 'Tất cả các thẻ trong hàng đợi đã được ghi nhận. Thuật toán Spaced Repetition sẽ nhắc bạn ôn lại khi đến thời điểm tối ưu của não bộ.'
+                  : 'Bạn đã ôn tập xong toàn bộ thẻ cần học hôm nay. Lịch ôn tiếp theo đã được cập nhật chuẩn xác.'}
           </Text>
           <TouchableOpacity style={styles.backHomeBtn} onPress={onDone}>
-            <Text style={styles.backHomeText}>Quay về bộ thẻ</Text>
+            <Text style={styles.backHomeText}>
+              {reviewMode === 'forgotten' ? 'Quay lại Từ hay quên' : 'Quay về bộ thẻ'}
+            </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.cramOptionBtn} onPress={handleStartCram} activeOpacity={0.75}>
-            <Feather name="zap" size={15} color="#475569" style={{ marginRight: 6 }} />
-            <Text style={styles.cramOptionBtnText}>Ôn cấp tốc nếu muốn (Cram Mode)</Text>
-          </TouchableOpacity>
+          {reviewMode !== 'forgotten' && liveForgottenCount > 0 && onOpenForgottenTab && (
+            <TouchableOpacity style={styles.forgottenOptionBtn} onPress={onOpenForgottenTab} activeOpacity={0.75}>
+              <MaterialCommunityIcons name="brain" size={16} color="#B45309" style={{ marginRight: 6 }} />
+              <Text style={styles.forgottenOptionBtnText}>
+                Ôn lại từ hay quên ({liveForgottenCount} từ) · Không bắt buộc
+              </Text>
+            </TouchableOpacity>
+          )}
+
+          {reviewMode !== 'forgotten' && (
+            <TouchableOpacity style={styles.cramOptionBtn} onPress={handleStartCram} activeOpacity={0.75}>
+              <Feather name="zap" size={15} color="#475569" style={{ marginRight: 6 }} />
+              <Text style={styles.cramOptionBtnText}>Ôn cấp tốc nếu muốn (Cram Mode)</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </View>
     );
@@ -852,7 +889,9 @@ export function Review({
         <View style={styles.subHeaderRow}>
           <View style={styles.deckIndicator}>
             <Ionicons name="folder-sharp" size={14} color="#666666" style={{ marginRight: 5 }} />
-            <Text style={styles.deckIndicatorText}>{deck?.name || 'Inbox'}</Text>
+            <Text style={styles.deckIndicatorText}>
+              {reviewMode === 'forgotten' ? 'Từ hay quên (Tự do)' : (deck?.name || 'Inbox')}
+            </Text>
           </View>
 
           <TouchableOpacity
@@ -1844,6 +1883,23 @@ const styles = StyleSheet.create({
   cramOptionBtnText: {
     fontSize: 13,
     color: '#475569',
+    fontWeight: '600'
+  },
+  forgottenOptionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 14,
+    paddingVertical: 11,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A'
+  },
+  forgottenOptionBtnText: {
+    fontSize: 13.5,
+    color: '#92400E',
     fontWeight: '600'
   }
 });

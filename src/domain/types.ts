@@ -18,6 +18,25 @@ export type Rating = 'again' | 'hard' | 'good' | 'easy';
 
 export type CardState = 'new' | 'learning' | 'review' | 'relearning';
 
+export type ForgottenLevel = 'critical' | 'moderate' | 'mild';
+
+export interface ForgottenCardStats {
+  againCount: number;
+  hardCount: number;
+  lapses: number;
+  difficulty: number;
+  forgetScore: number;
+  level: ForgottenLevel;
+  lastForgottenAt: number | null;
+  recentGoodStreak: number;
+}
+
+export interface ForgottenCardItem {
+  card: CardSummary;
+  state: FsrsState;
+  stats: ForgottenCardStats;
+}
+
 export interface Deck {
   id: string;
   name: string;

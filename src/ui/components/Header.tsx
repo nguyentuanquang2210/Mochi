@@ -1,6 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Feather, Ionicons } from './Icons';
+import { Feather, Ionicons, MaterialCommunityIcons } from './Icons';
 
 interface HeaderProps {
   onOpenDrawer: () => void;
@@ -38,6 +38,8 @@ export function Header({
           <Feather name="trash-2" size={18} color="#333333" style={styles.titleIcon} />
         ) : iconName === 'settings' ? (
           <Feather name="settings" size={18} color="#333333" style={styles.titleIcon} />
+        ) : iconName === 'forgotten' ? (
+          <MaterialCommunityIcons name="brain" size={19} color="#D97706" style={styles.titleIcon} />
         ) : null}
         <Text numberOfLines={1} style={styles.titleText}>{title}</Text>
       </View>

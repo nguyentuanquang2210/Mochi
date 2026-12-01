@@ -1,7 +1,8 @@
 import { database, withTransaction } from './database';
 import * as Crypto from 'expo-crypto';
 import { newFsrsState, schedule } from '../domain/fsrs';
-import type { AdaptiveLearningSettings, Card, CardSummary, ChartDataPoint, DashboardStats, Deck, ExerciseType, FsrsState, LearningObjective, Rating, SavedView, StudyDirection, StudyQueueItem } from '../domain/types';
+import { evaluateForgottenCard } from '../domain/forgottenCards';
+import type { AdaptiveLearningSettings, Card, CardSummary, ChartDataPoint, DashboardStats, Deck, ExerciseType, ForgottenCardItem, ForgottenLevel, FsrsState, LearningObjective, Rating, SavedView, StudyDirection, StudyQueueItem } from '../domain/types';
 import { removeCloudCard, removeCloudDeck, syncCard, syncDeck } from '../services/cloudSync';
 
 const id = () => Crypto.randomUUID();
@@ -525,6 +526,10 @@ export const CardRepository = {
         `DELETE FROM review_logs WHERE card_id IN (SELECT id FROM cards WHERE deck_id = ?)`,
         deckId
       );
+      await tx.runAsync(
+        `UPDATE cards SET forgotten_dismissed_at = NULL WHERE deck_id = ?`,
+        deckId
+      );
     });
   },
 
@@ -553,7 +558,94 @@ export const CardRepository = {
         `DELETE FROM review_logs WHERE card_id = ?`,
         cardId
       );
+      await tx.runAsync(
+        `UPDATE cards SET forgotten_dismissed_at = NULL WHERE id = ?`,
+        cardId
+      );
     });
+  },
+
+  async getForgottenCards(options?: { deckId?: string; minLevel?: ForgottenLevel }): Promise<ForgottenCardItem[]> {
+    const db = await database();
+    const filters = ['c.trashed_at IS NULL', 'c.archived_at IS NULL'];
+    const args: any[] = [];
+    if (options?.deckId) {
+      filters.push('c.deck_id = ?');
+      args.push(options.deckId);
+    }
+
+    const rows = await db.getAllAsync<any>(
+      `SELECT c.*, f.*, GROUP_CONCAT(t.name, '|') AS tag_names
+       FROM cards c
+       JOIN fsrs_states f ON f.card_id = c.id
+       LEFT JOIN card_tags ct ON ct.card_id = c.id
+       LEFT JOIN tags t ON t.id = ct.tag_id
+       WHERE ${filters.join(' AND ')}
+         AND f.objective = c.objective
+       GROUP BY c.id`,
+      ...args
+    );
+
+    if (rows.length === 0) return [];
+
+    const logRows = await db.getAllAsync<{ card_id: string; rating: string; reviewed_at: number }>(
+      `SELECT rl.card_id, rl.rating, rl.reviewed_at
+       FROM review_logs rl
+       JOIN cards c ON c.id = rl.card_id
+       WHERE c.trashed_at IS NULL AND c.archived_at IS NULL AND rl.objective = c.objective
+       ORDER BY rl.reviewed_at ASC`
+    );
+
+    const logsByCard = new Map<string, { rating: string; reviewedAt: number }[]>();
+    for (const log of logRows) {
+      let arr = logsByCard.get(log.card_id);
+      if (!arr) {
+        arr = [];
+        logsByCard.set(log.card_id, arr);
+      }
+      arr.push({ rating: log.rating, reviewedAt: log.reviewed_at });
+    }
+
+    const items: ForgottenCardItem[] = [];
+    for (const r of rows) {
+      const state = asState(r);
+      const stats = evaluateForgottenCard({
+        state,
+        logs: logsByCard.get(r.id) ?? [],
+        dismissedAt: r.forgotten_dismissed_at ?? null
+      });
+      if (!stats) continue;
+      if (options?.minLevel === 'critical' && stats.level !== 'critical') continue;
+      items.push({
+        card: asCardSummary(r),
+        state,
+        stats
+      });
+    }
+
+    items.sort((a, b) => {
+      if (b.stats.forgetScore !== a.stats.forgetScore) {
+        return b.stats.forgetScore - a.stats.forgetScore;
+      }
+      return (b.stats.lastForgottenAt ?? 0) - (a.stats.lastForgottenAt ?? 0);
+    });
+
+    return items;
+  },
+
+  async countForgottenCards(): Promise<number> {
+    const items = await this.getForgottenCards();
+    return items.length;
+  },
+
+  async dismissForgottenCard(cardId: string): Promise<void> {
+    const db = await database();
+    await db.runAsync(
+      'UPDATE cards SET forgotten_dismissed_at = ?, updated_at = ? WHERE id = ?',
+      Date.now(),
+      Date.now(),
+      cardId
+    );
   },
 
   async addToReviewQueue(cardId: string): Promise<void> {
@@ -1091,6 +1183,7 @@ export const StudySessionRepository = {
     const now = Date.now();
     await db.runAsync('UPDATE study_sessions SET completed_at = ?, updated_at = ? WHERE id = ?', now, now, sessionId);
     if (!session) return;
+    if (session.review_mode === 'forgotten' || session.review_mode === 'cram') return;
     try {
       const queue = JSON.parse(session.queue_json) as StudyQueueItem[];
       const reviewed = queue.filter(item => item.fsrsRecorded);

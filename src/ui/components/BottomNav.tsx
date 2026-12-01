@@ -1,16 +1,17 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Feather, Ionicons } from './Icons';
+import { Feather, Ionicons, MaterialCommunityIcons } from './Icons';
 
-export type TabId = 'dashboard' | 'search' | 'inbox' | 'create';
+export type TabId = 'dashboard' | 'search' | 'inbox' | 'forgotten' | 'create';
 
 interface BottomNavProps {
   currentTab: string;
   inboxDueCount: number;
+  forgottenCount?: number;
   onSelectTab: (tab: TabId) => void;
 }
 
-export function BottomNav({ currentTab, inboxDueCount, onSelectTab }: BottomNavProps) {
+export function BottomNav({ currentTab, inboxDueCount, forgottenCount = 0, onSelectTab }: BottomNavProps) {
   return (
     <View style={styles.container}>
       {/* 1. Dashboard */}
@@ -21,9 +22,12 @@ export function BottomNav({ currentTab, inboxDueCount, onSelectTab }: BottomNavP
       >
         <Feather
           name="trending-up"
-          size={22}
+          size={20}
           color={currentTab === 'dashboard' ? '#111111' : '#999999'}
         />
+        <Text style={[styles.tabLabel, currentTab === 'dashboard' && styles.tabLabelActive]}>
+          Thống kê
+        </Text>
       </TouchableOpacity>
 
       {/* 2. Search */}
@@ -34,9 +38,12 @@ export function BottomNav({ currentTab, inboxDueCount, onSelectTab }: BottomNavP
       >
         <Feather
           name="search"
-          size={22}
+          size={20}
           color={currentTab === 'search' ? '#111111' : '#999999'}
         />
+        <Text style={[styles.tabLabel, currentTab === 'search' && styles.tabLabelActive]}>
+          Tìm kiếm
+        </Text>
       </TouchableOpacity>
 
       {/* 3. Inbox / Due review */}
@@ -45,10 +52,10 @@ export function BottomNav({ currentTab, inboxDueCount, onSelectTab }: BottomNavP
         onPress={() => onSelectTab('inbox')}
         activeOpacity={0.7}
       >
-        <View style={styles.inboxWrapper}>
+        <View style={styles.iconWrapper}>
           <Ionicons
             name="file-tray-full-outline"
-            size={23}
+            size={21}
             color={currentTab === 'inbox' ? '#111111' : '#888888'}
           />
           {inboxDueCount > 0 && (
@@ -57,9 +64,40 @@ export function BottomNav({ currentTab, inboxDueCount, onSelectTab }: BottomNavP
             </View>
           )}
         </View>
+        <Text style={[styles.tabLabel, currentTab === 'inbox' && styles.tabLabelActive]}>
+          Hằng ngày
+        </Text>
       </TouchableOpacity>
 
-      {/* 4. New Card */}
+      {/* 4. Forgotten / Weak words (Optional review) */}
+      <TouchableOpacity
+        style={styles.tabItem}
+        onPress={() => onSelectTab('forgotten')}
+        activeOpacity={0.7}
+      >
+        <View style={styles.iconWrapper}>
+          <MaterialCommunityIcons
+            name="brain"
+            size={21}
+            color={currentTab === 'forgotten' ? '#B45309' : '#888888'}
+          />
+          {forgottenCount > 0 && (
+            <View style={[styles.badge, styles.forgottenBadge]}>
+              <Text style={styles.badgeText}>{forgottenCount}</Text>
+            </View>
+          )}
+        </View>
+        <Text
+          style={[
+            styles.tabLabel,
+            currentTab === 'forgotten' && { color: '#B45309', fontWeight: '700' }
+          ]}
+        >
+          Hay quên
+        </Text>
+      </TouchableOpacity>
+
+      {/* 5. New Card */}
       <TouchableOpacity
         style={styles.tabItem}
         onPress={() => onSelectTab('create')}
@@ -67,9 +105,12 @@ export function BottomNav({ currentTab, inboxDueCount, onSelectTab }: BottomNavP
       >
         <Feather
           name="plus-square"
-          size={24}
+          size={21}
           color={currentTab === 'create' ? '#111111' : '#999999'}
         />
+        <Text style={[styles.tabLabel, currentTab === 'create' && styles.tabLabelActive]}>
+          Thêm
+        </Text>
       </TouchableOpacity>
     </View>
   );
@@ -77,7 +118,7 @@ export function BottomNav({ currentTab, inboxDueCount, onSelectTab }: BottomNavP
 
 const styles = StyleSheet.create({
   container: {
-    height: 56,
+    height: 58,
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
@@ -91,15 +132,25 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     height: '100%'
   },
-  inboxWrapper: {
+  iconWrapper: {
     position: 'relative',
     alignItems: 'center',
     justifyContent: 'center'
   },
+  tabLabel: {
+    fontSize: 10,
+    color: '#888888',
+    fontWeight: '500',
+    marginTop: 2
+  },
+  tabLabelActive: {
+    color: '#111111',
+    fontWeight: '700'
+  },
   badge: {
     position: 'absolute',
-    top: -5,
-    right: -10,
+    top: -4,
+    right: -12,
     backgroundColor: '#D9534F',
     borderRadius: 8,
     minWidth: 16,
@@ -108,10 +159,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 4
   },
+  forgottenBadge: {
+    backgroundColor: '#D97706'
+  },
   badgeText: {
     color: '#FFFFFF',
     fontSize: 10,
     fontWeight: '700'
   }
 });
-

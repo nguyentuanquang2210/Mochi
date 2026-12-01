@@ -8,7 +8,7 @@ import {
   TouchableOpacity,
   View
 } from 'react-native';
-import { Feather, Ionicons } from './Icons';
+import { Feather, Ionicons, MaterialCommunityIcons } from './Icons';
 import type { Deck } from '../../domain/types';
 
 interface DrawerProps {
@@ -19,11 +19,12 @@ interface DrawerProps {
   activeView: string;
   inboxDueCount: number;
   inboxNewCount: number;
+  forgottenCount?: number;
   deckCardCounts: Record<string, number>;
   trashCount: number;
   userName: string;
   onSelectDeck: (deckId: string) => void;
-  onSelectView: (view: 'dashboard' | 'inbox' | 'import' | 'settings' | 'trash') => void;
+  onSelectView: (view: 'dashboard' | 'inbox' | 'forgotten' | 'import' | 'settings' | 'trash') => void;
   onStartInboxReview: (mode: 'due' | 'new') => void;
   onCreateDeck: (name: string) => void;
   onLogout: () => void;
@@ -37,6 +38,7 @@ export function Drawer({
   activeView,
   inboxDueCount,
   inboxNewCount,
+  forgottenCount = 0,
   deckCardCounts,
   trashCount,
   userName,
@@ -164,6 +166,23 @@ export function Drawer({
               <Feather name="circle" size={17} color="#999" style={styles.menuIcon} />
               <Text style={styles.menuText}>Thẻ mới</Text>
               <View style={styles.countBadge}><Text style={styles.countBadgeText}>{inboxNewCount}</Text></View>
+            </TouchableOpacity>
+
+            {/* Forgotten words (optional review) */}
+            <TouchableOpacity
+              style={[styles.menuItem, activeView === 'forgotten' && styles.menuItemActive]}
+              onPress={() => {
+                onSelectView('forgotten');
+                onClose();
+              }}
+            >
+              <MaterialCommunityIcons name="brain" size={18} color="#B45309" style={styles.menuIcon} />
+              <Text style={styles.menuText}>Từ hay quên</Text>
+              {forgottenCount > 0 && (
+                <View style={[styles.countBadge, { backgroundColor: '#FEF3C7' }]}>
+                  <Text style={[styles.countBadgeText, { color: '#B45309' }]}>{forgottenCount}</Text>
+                </View>
+              )}
             </TouchableOpacity>
 
             {/* DECKS Section */}

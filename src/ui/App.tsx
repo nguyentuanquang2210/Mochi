@@ -26,6 +26,7 @@ import { Review } from './Review';
 import { Dashboard } from './Dashboard';
 import { CardEditor } from './CardEditor';
 import { SearchView } from './SearchView';
+import { ForgottenView } from './ForgottenView';
 import { TrashView } from './TrashView';
 import { SettingsView } from './SettingsView';
 import { CreateActionSheetModal } from './components/CreateActionSheetModal';
@@ -43,10 +44,11 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [authReady, setAuthReady] = useState(false);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
-  const [currentView, setCurrentView] = useState<'deck' | 'dashboard' | 'search' | 'create' | 'edit' | 'review' | 'trash' | 'settings' | 'import'>('deck');
+  const [currentView, setCurrentView] = useState<'deck' | 'dashboard' | 'search' | 'forgotten' | 'create' | 'edit' | 'review' | 'trash' | 'settings' | 'import'>('deck');
   const currentViewRef = useRef(currentView);
   currentViewRef.current = currentView;
-  const [reviewMode, setReviewMode] = useState<'due' | 'new' | 'cram'>('due');
+  const [reviewMode, setReviewMode] = useState<'due' | 'new' | 'cram' | 'forgotten'>('due');
+  const [forgottenFilter, setForgottenFilter] = useState<{ levelFilter?: 'all' | 'critical'; deckId?: string }>({});
   // Inbox is global; a review launched from a deck remains scoped to that deck.
   const [reviewDeckId, setReviewDeckId] = useState<string | null | undefined>(undefined);
   const [reviewVersion, setReviewVersion] = useState(0);
@@ -56,6 +58,7 @@ export default function App() {
   const [allCards, setAllCards] = useState<CardSummary[]>([]);
   const [inboxDueCount, setInboxDueCount] = useState(0);
   const [inboxNewCount, setInboxNewCount] = useState(0);
+  const [forgottenCount, setForgottenCount] = useState(0);
   const [deckCardCounts, setDeckCardCounts] = useState<Record<string, number>>({});
   const [deckDueCount, setDeckDueCount] = useState(0);
   const [newCardsCount, setNewCardsCount] = useState(0);
@@ -287,6 +290,7 @@ export default function App() {
     const totalDue = await CardRepository.countReviewsDue();
     setInboxDueCount(totalDue);
     setInboxNewCount(await CardRepository.countNew());
+    setForgottenCount(await CardRepository.countForgottenCards());
 
     const totalTrashed = await CardRepository.countTrashed();
     setTrashCount(totalTrashed);
@@ -314,6 +318,8 @@ export default function App() {
       setCurrentView('dashboard');
     } else if (tab === 'search') {
       setCurrentView('search');
+    } else if (tab === 'forgotten') {
+      setCurrentView('forgotten');
     } else if (tab === 'inbox') {
       setReviewMode('due');
       setReviewDeckId(null);
@@ -357,7 +363,7 @@ export default function App() {
     setCurrentView('deck');
   };
 
-  const handleSelectDrawerView = (view: 'dashboard' | 'inbox' | 'import' | 'settings' | 'trash') => {
+  const handleSelectDrawerView = (view: 'dashboard' | 'inbox' | 'forgotten' | 'import' | 'settings' | 'trash') => {
     if (view === 'inbox') {
       setReviewMode('due');
       setReviewDeckId(null);
@@ -389,17 +395,44 @@ export default function App() {
           key={`${reviewDeckId === null ? 'all' : (reviewDeckId || activeDeck?.id || 'all')}-${reviewMode}-${reviewVersion}`}
           deck={currentReviewDeck}
           reviewMode={reviewMode}
+          forgottenFilter={forgottenFilter}
           initialPracticeModes={practiceModes}
           onPracticeModesChange={(modes) => setPracticeModes(modes)}
           onDone={() => {
             refreshData(reviewDeckId || activeDeckId || undefined);
-            setCurrentView('deck');
+            setCurrentView(reviewMode === 'forgotten' ? 'forgotten' : 'deck');
           }}
           onOpenDrawer={openDrawer}
+          onOpenForgottenTab={() => {
+            refreshData(reviewDeckId || activeDeckId || undefined);
+            setCurrentView('forgotten');
+          }}
           onEditCard={(c) => {
             setCardToEdit(c);
             setCurrentView('edit');
           }}
+        />
+      );
+    }
+
+    if (currentView === 'forgotten') {
+      return (
+        <ForgottenView
+          decks={decks}
+          refreshKey={reviewVersion}
+          onOpenDrawer={openDrawer}
+          onStartReview={(opts) => {
+            setForgottenFilter(opts || {});
+            setReviewMode('forgotten');
+            setReviewDeckId(null);
+            setReviewVersion(v => v + 1);
+            setCurrentView('review');
+          }}
+          onEditCard={(c) => {
+            setCardToEdit(c);
+            setCurrentView('edit');
+          }}
+          onRefresh={refreshData}
         />
       );
     }
@@ -507,7 +540,8 @@ export default function App() {
   const getActiveTab = (): TabId | '' => {
     if (currentView === 'dashboard') return 'dashboard';
     if (currentView === 'search') return 'search';
-    if (currentView === 'review') return 'inbox';
+    if (currentView === 'forgotten') return 'forgotten';
+    if (currentView === 'review') return reviewMode === 'forgotten' ? 'forgotten' : 'inbox';
     if (currentView === 'create') return 'create';
     return '';
   };
@@ -536,6 +570,7 @@ export default function App() {
             activeView={currentView}
             inboxDueCount={inboxDueCount}
             inboxNewCount={inboxNewCount}
+            forgottenCount={forgottenCount}
             deckCardCounts={deckCardCounts}
             trashCount={trashCount}
             userName={userName}
@@ -595,6 +630,7 @@ export default function App() {
       <BottomNav
         currentTab={getActiveTab()}
         inboxDueCount={inboxDueCount}
+        forgottenCount={forgottenCount}
         onSelectTab={(tab) => {
           if (isDrawerOpen) closeDrawer();
           handleSelectTab(tab);
